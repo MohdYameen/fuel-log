@@ -1,0 +1,131 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fuel Log</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0f3d4c">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef2f3,#0d1a1f);--card:light-dark(#fff,#162830);--ink:light-dark(#10242c,#e6eef0);--mute:light-dark(#5b6f77,#93a9b1)}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#0f3d4c;color:#fff;padding:16px;font-size:20px;font-weight:700}
+main{max-width:520px;margin:auto;padding:14px}
+.card{background:var(--card);border-radius:10px;padding:14px;margin-bottom:10px}
+.big{font:700 44px ui-monospace,monospace;border-bottom:4px solid #f2a81d;display:inline-block}
+small{color:var(--mute);display:block}
+label{display:block;margin-bottom:10px}
+input{width:100%;padding:11px;font:inherit;margin-top:4px;border:1px solid var(--mute);border-radius:6px;background:var(--card);color:var(--ink)}
+input[type=checkbox]{width:auto;margin-right:8px}
+button,.btn{font:inherit;font-weight:600;padding:11px 14px;border:0;border-radius:6px;background:#f2a81d;color:#10242c;margin:0 6px 6px 0;display:inline-block}
+.plain{background:transparent;color:var(--ink);border:1px solid var(--mute)}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+</style></head><body>
+<header>Fuel Log</header><main id="app"></main>
+<script>
+const KEY='fuellog',app=document.getElementById('app');
+let db={vehicles:[]},cur=null,edit=null;
+try{db=JSON.parse(localStorage.getItem(KEY))||db}catch(e){alert('Could not read saved data. Import your last backup.')}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){alert('Save failed: storage is full or blocked.')}};
+navigator.storage?.persist?.();
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const n=(x,d=2)=>x.toLocaleString('en-IN',{maximumFractionDigits:d});
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+
+// Full-tank method: distance between two full fills / fuel added in between
+function stats(v){
+ const list=[...v.entries].sort((a,b)=>a.odo-b.odo);
+ let last=null,l=0,cost=0,km=0,fuel=0,money=0;const per={};
+ for(const e of list){
+  if(last){l+=e.litres;cost+=e.litres*e.price}
+  if(e.full){
+   if(last){const d=e.odo-last.odo;per[e.id]=d/l;km+=d;fuel+=l;money+=cost}
+   last=e;l=0;cost=0;
+  }
+ }
+ return{list,per,avg:fuel?km/fuel:null,perKm:km?money/km:null,spent:list.reduce((s,e)=>s+e.litres*e.price,0)};
+}
+
+function render(){
+ const v=db.vehicles.find(x=>x.id===cur);
+ if(!v){
+  app.innerHTML=(db.vehicles.map(v=>{const s=stats(v);return `<div class="card row" data-open="${v.id}"><b>${esc(v.name)}</b><span>${s.avg?n(s.avg,1)+' km/L':'Open'} ›</span></div>`}).join('')||'<div class="card">Add your bike to start logging fuel.</div>')+
+  `<form id="addV" class="card"><label>Bike name<input name="name" required></label><button>Add bike</button></form>
+  <div class="card"><button data-x="json">Export JSON</button><button data-x="csv">Export CSV</button><label class="btn plain">Import file<input type="file" id="imp" accept=".json,.csv" hidden></label></div>`;
+  return;
+ }
+ const s=stats(v),e=v.entries.find(x=>x.id===edit)||{date:today(),full:true,price:s.list.at(-1)?.price??''};
+ const f=(k,t,label)=>`<label>${label}<input name="${k}" type="${t}" ${t==='number'?'step="any" min="0" inputmode="decimal"':''} value="${e[k]??''}" required></label>`;
+ app.innerHTML=`<button class="plain" data-back>‹ All bikes</button>
+ <div class="card"><b>${esc(v.name)}</b><br><span class="big">${s.avg?n(s.avg,1):'--'}</span> km/L
+ <small>${s.avg?'₹'+n(s.perKm)+' per km':'Mileage appears after two full-tank fills'}. Total spent ₹${n(s.spent)}</small></div>
+ <form id="addE" class="card">${f('date','date','Date')}${f('odo','number','Odometer (km)')}${f('litres','number','Fuel (litres)')}${f('price','number','Price per litre (₹)')}
+ <label><input type="checkbox" name="full" ${e.full?'checked':''}>Filled to full tank</label><button>${edit?'Save changes':'Add fuel'}</button></form>
+ ${[...s.list].reverse().map(x=>`<div class="card row"><div><b>${n(x.odo)} km</b><small>${x.date}: ${n(x.litres)} L × ₹${n(x.price)} = ₹${n(x.litres*x.price)}${s.per[x.id]?'<br>'+n(s.per[x.id],1)+' km/L':''}</small></div><div><button class="plain" data-edit="${x.id}">Edit</button><button class="plain" data-del="${x.id}">Delete</button></div></div>`).join('')}
+ <button class="plain" data-delv>Delete this bike</button>`;
+}
+
+app.onsubmit=ev=>{
+ ev.preventDefault();const d=new FormData(ev.target);
+ if(ev.target.id==='addV'){
+  const name=d.get('name').trim();if(!name)return;
+  if(db.vehicles.some(v=>v.name===name))return alert('A bike with this name already exists.');
+  db.vehicles.push({id:uid(),name,entries:[]});
+ }else{
+  const v=db.vehicles.find(x=>x.id===cur);
+  const e={id:edit||uid(),date:d.get('date'),odo:+d.get('odo'),litres:+d.get('litres'),price:+d.get('price'),full:d.has('full')};
+  if(!(e.litres>0))return alert('Litres must be more than 0.');
+  if(v.entries.some(x=>x.id!==e.id&&(x.odo===e.odo||(x.date<e.date&&x.odo>e.odo)||(x.date>e.date&&x.odo<e.odo))))return alert('Check the odometer: it clashes with another entry.');
+  v.entries=v.entries.filter(x=>x.id!==e.id).concat(e);edit=null;
+ }
+ save();render();
+};
+
+app.onclick=ev=>{
+ const t=ev.target.closest('[data-open],[data-back],[data-edit],[data-del],[data-delv],[data-x]');if(!t)return;
+ const d=t.dataset,v=db.vehicles.find(x=>x.id===cur);
+ if(d.x)return exportData(d.x);
+ if(d.open)cur=d.open;
+ if('back'in d){cur=edit=null}
+ if(d.edit){edit=d.edit;scrollTo(0,0)}
+ if(d.del&&confirm('Delete this entry?')){v.entries=v.entries.filter(x=>x.id!==d.del);edit=null;save()}
+ if('delv'in d&&confirm('Delete '+v.name+' and all its entries?')){db.vehicles=db.vehicles.filter(x=>x!==v);cur=edit=null;save()}
+ render();
+};
+
+function exportData(type){
+ const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+ const text=type==='json'?JSON.stringify(db,null,2):['vehicle,date,odometer,litres,price,full',...db.vehicles.flatMap(v=>v.entries.length?v.entries.map(e=>[q(v.name),e.date,e.odo,e.litres,e.price,e.full].join(',')):[q(v.name)+',,,,,'])].join('\n');
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([text],{type:type==='json'?'application/json':'text/csv'}));
+ a.download=`fuel-log-${today()}.${type}`;a.click();
+}
+
+function parseCSV(text){
+ return text.trim().split(/\r?\n/).slice(1).map(line=>{
+  const c=[...line.matchAll(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)].map(m=>m[1].startsWith('"')?m[1].slice(1,-1).replace(/""/g,'"'):m[1]);
+  const[name,date,odo,litres,price,full]=c;
+  return{name,entries:date?[{date,odo:+odo,litres:+litres,price:+price,full:full.toLowerCase()==='true'}]:[]};
+ });
+}
+
+// Import merges: existing entries are kept, duplicates skipped
+app.onchange=async ev=>{
+ if(ev.target.id!=='imp')return;
+ const file=ev.target.files[0];if(!file)return;
+ try{
+  const text=(await file.text()).replace(/^\uFEFF/,'');
+  const rows=file.name.toLowerCase().endsWith('.csv')?parseCSV(text):JSON.parse(text).vehicles;
+  const next=structuredClone(db);let added=0;
+  for(const r of rows){
+   let v=next.vehicles.find(x=>x.name===r.name);
+   if(!v)next.vehicles.push(v={id:uid(),name:String(r.name),entries:[]});
+   for(const e of r.entries){
+    if(![e.odo,e.litres,e.price].every(Number.isFinite)||!/^\d{4}-\d\d-\d\d$/.test(e.date))throw 0;
+    if(v.entries.some(x=>x.odo===e.odo&&x.date===e.date))continue;
+    v.entries.push({id:uid(),date:e.date,odo:e.odo,litres:e.litres,price:e.price,full:!!e.full});added++;
+   }
+  }
+  db=next;save();render();alert('Imported '+added+' entries.');
+ }catch(e){alert('Import failed. Use a file exported by this app, with dates as YYYY-MM-DD.');render()}
+};
+render();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>

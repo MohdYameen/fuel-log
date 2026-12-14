@@ -16,6 +16,8 @@ input[type=checkbox]{width:auto;margin-right:8px}
 button,.btn{font:inherit;font-weight:600;padding:11px 14px;border:0;border-radius:6px;background:#f2a81d;color:#10242c;margin:0 6px 6px 0;display:inline-block}
 .plain{background:transparent;color:var(--ink);border:1px solid var(--mute)}
 .row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.bike{padding:24px 18px;font-size:22px;cursor:pointer}
+summary{padding:10px 2px;font-size:14px;color:var(--mute);cursor:pointer}
 </style></head><body>
 <header>Fuel Log</header><main id="app"></main>
 <script>
@@ -29,37 +31,34 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const n=(x,d=2)=>x.toLocaleString('en-IN',{maximumFractionDigits:d});
 const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 
-// Full-tank method: distance between two full fills / fuel added in between
+// Mileage = (this odometer - previous odometer) / litres in this fill
 function stats(v){
  const list=[...v.entries].sort((a,b)=>a.odo-b.odo);
- let last=null,l=0,cost=0,km=0,fuel=0,money=0;const per={};
- for(const e of list){
-  if(last){l+=e.litres;cost+=e.litres*e.price}
-  if(e.full){
-   if(last){const d=e.odo-last.odo;per[e.id]=d/l;km+=d;fuel+=l;money+=cost}
-   last=e;l=0;cost=0;
-  }
- }
+ let km=0,fuel=0,money=0;const per={};
+ list.forEach((e,i)=>{
+  if(!i)return;
+  const d=e.odo-list[i-1].odo;
+  per[e.id]=d/e.litres;km+=d;fuel+=e.litres;money+=e.litres*e.price;
+ });
  return{list,per,avg:fuel?km/fuel:null,perKm:km?money/km:null,spent:list.reduce((s,e)=>s+e.litres*e.price,0)};
 }
 
 function render(){
  const v=db.vehicles.find(x=>x.id===cur);
  if(!v){
-  app.innerHTML=(db.vehicles.map(v=>{const s=stats(v);return `<div class="card row" data-open="${v.id}"><b>${esc(v.name)}</b><span>${s.avg?n(s.avg,1)+' km/L':'Open'} ›</span></div>`}).join('')||'<div class="card">Add your bike to start logging fuel.</div>')+
-  `<form id="addV" class="card"><label>Bike name<input name="name" required></label><button>Add bike</button></form>
-  <div class="card"><button data-x="json">Export JSON</button><button data-x="csv">Export CSV</button><label class="btn plain">Import file<input type="file" id="imp" accept=".json,.csv" hidden></label></div>`;
+  app.innerHTML=(db.vehicles.map(v=>{const s=stats(v);return `<div class="card row bike" data-open="${v.id}"><div><b>${esc(v.name)}</b><small>${s.avg?n(s.avg,1)+' km/L':v.entries.length+' fills logged'}</small></div><span>›</span></div>`}).join('')||'<div class="card">No bikes yet. Tap “Add bike” to start.</div>')+
+  `<details><summary>+ Add bike</summary><form id="addV" class="card"><label>Bike name<input name="name" required></label><button>Add bike</button></form></details>
+  <details><summary>Backup and restore</summary><div class="card"><button data-x="json">Export JSON</button><button data-x="csv">Export CSV</button><label class="btn plain">Import file<input type="file" id="imp" accept=".json,.csv" hidden></label></div></details>`;
   return;
  }
  const s=stats(v),e=v.entries.find(x=>x.id===edit)||{date:today(),full:true,price:s.list.at(-1)?.price??''};
  const f=(k,t,label)=>`<label>${label}<input name="${k}" type="${t}" ${t==='number'?'step="any" min="0" inputmode="decimal"':''} value="${e[k]??''}" required></label>`;
  app.innerHTML=`<button class="plain" data-back>‹ All bikes</button>
  <div class="card"><b>${esc(v.name)}</b><br><span class="big">${s.avg?n(s.avg,1):'--'}</span> km/L
- <small>${s.avg?'₹'+n(s.perKm)+' per km':'Mileage appears after two full-tank fills'}. Total spent ₹${n(s.spent)}</small></div>
- <form id="addE" class="card">${f('date','date','Date')}${f('odo','number','Odometer (km)')}${f('litres','number','Fuel (litres)')}${f('price','number','Price per litre (₹)')}
- <label><input type="checkbox" name="full" ${e.full?'checked':''}>Filled to full tank</label><button>${edit?'Save changes':'Add fuel'}</button></form>
+ <small>${s.avg?'₹'+n(s.perKm)+' per km':'Mileage appears from your second fill'}. Total spent ₹${n(s.spent)}</small></div>
+ <form id="addE" class="card">${f('date','date','Date')}${f('odo','number','Odometer (km)')}${f('litres','number','Fuel (litres)')}${f('price','number','Price per litre (₹)')}<button>${edit?'Save changes':'Add fuel'}</button></form>
  ${[...s.list].reverse().map(x=>`<div class="card row"><div><b>${n(x.odo)} km</b><small>${x.date}: ${n(x.litres)} L × ₹${n(x.price)} = ₹${n(x.litres*x.price)}${s.per[x.id]?'<br>'+n(s.per[x.id],1)+' km/L':''}</small></div><div><button class="plain" data-edit="${x.id}">Edit</button><button class="plain" data-del="${x.id}">Delete</button></div></div>`).join('')}
- <button class="plain" data-delv>Delete this bike</button>`;
+ <details><summary>Bike options</summary><button class="plain" data-delv>Delete this bike</button></details>`;
 }
 
 app.onsubmit=ev=>{
@@ -72,7 +71,8 @@ app.onsubmit=ev=>{
   const v=db.vehicles.find(x=>x.id===cur);
   const e={id:edit||uid(),date:d.get('date'),odo:+d.get('odo'),litres:+d.get('litres'),price:+d.get('price'),full:d.has('full')};
   if(!(e.litres>0))return alert('Litres must be more than 0.');
-  if(v.entries.some(x=>x.id!==e.id&&(x.odo===e.odo||(x.date<e.date&&x.odo>e.odo)||(x.date>e.date&&x.odo<e.odo))))return alert('Check the odometer: it clashes with another entry.');
+  const c=v.entries.find(x=>x.id!==e.id&&(x.odo===e.odo||(x.date<e.date&&x.odo>e.odo)||(x.date>e.date&&x.odo<e.odo)));
+  if(c)return alert(`This entry (${e.date}, ${e.odo} km) clashes with a saved one (${c.date}, ${c.odo} km). A later date needs a higher odometer reading, and two entries can't have the same reading. Correct this entry, or edit the saved one.`);
   v.entries=v.entries.filter(x=>x.id!==e.id).concat(e);edit=null;
  }
  save();render();
